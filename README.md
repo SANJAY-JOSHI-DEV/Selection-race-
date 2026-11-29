@@ -7,6 +7,7 @@ Targets (chapters, PYQs, mock tests) add karo, clear karte jao, aur road par dik
 - **Live sync:** jab dono ka app khula ho, dono browsers WebRTC se seedha jud jaate hain
   (PeerJS ka free public broker sirf pehchaan karwata hai; data aap dono ke beech direct jaata hai, encrypted).
 - **Mailbox relay (ntfy.sh):** har badlaav race ki key se end-to-end encrypt hokar ek free public relay par jaata hai. Isse sync tab bhi hota hai jab racers ek saath online na hon (relay ~12 ghante tak rakhta hai) aur jab mobile network direct connection block kare.
+- **Data kabhi nahi khoyega:** har save ke saath phone par ek backup copy banti hai; race gaayab dikhe to app khud wapas laata hai. Replace hui purani race *Settings → Earlier races* (ya pehli screen par *Restore*) mein milti hai. Phone ka data poora chala jaaye to kisi racer ka invite link kholo aur *I'm <naam>* chuno — progress wapas.
 - **Sync check:** Settings → *Sync check* mein race code (sab phones par same hona chahiye), connection status aur *Sync now*.
 - **Manual sync:** connect na ho to Settings → *Copy my sync code* → WhatsApp par bhejo → partner paste kare.
 - **Backup:** Settings → *Download backup* (JSON file). Restore bhi wahin se.

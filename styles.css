@@ -379,3 +379,6 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .kv { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; margin: 0 0 14px; font-size: 13px; }
 .kv dt { color: var(--muted); font-weight: 700; }
 .kv dd { margin: 0; font-weight: 700; text-align: right; word-break: break-word; }
+.restore-box { margin: 0 0 18px; padding: 14px; border-radius: 16px; background: var(--surface-2); border: 1px solid var(--line); }
+.restore-box .btn { white-space: normal; height: auto; min-height: 46px; padding: 10px 14px; text-align: left; }
+.invite .btn .avatar { width: 28px; height: 28px; font-size: 12px; }
