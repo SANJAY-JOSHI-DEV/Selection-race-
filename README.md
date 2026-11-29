@@ -8,6 +8,10 @@ Targets (chapters, PYQs, mock tests) add karo, clear karte jao, aur road par dik
   (PeerJS ka free public broker sirf pehchaan karwata hai; data aap dono ke beech direct jaata hai, encrypted).
 - **Manual sync:** connect na ho to Settings → *Copy my sync code* → WhatsApp par bhejo → partner paste kare.
 - **Backup:** Settings → *Download backup* (JSON file). Restore bhi wahin se.
+- **Offline + Install:** App bina internet ke khulta aur chalta hai (service worker). Phone par *Install app* / *Add to Home screen* se app ban jaata hai.
+- **Light / Dark / Auto** theme — top bar ka chaand/suraj button ya Settings → Appearance.
+- **Profile photo + naam:** road par map-pin jaisa marker, photo aur naam ke saath. Pin par tap → kis level par hai, kab pahuncha (date + time), recent clears.
+- **Lambi road:** 400–500+ targets tak smooth — sirf screen ke aas-paas ke levels draw hote hain.
 
 ## Kaise use karein
 
@@ -21,9 +25,10 @@ Targets (chapters, PYQs, mock tests) add karo, clear karte jao, aur road par dik
 
 - Repo mein koi data, key ya personal info nahi hai — sirf static code.
 - Har race ka ek random secret key hota hai jo sirf invite link ke `#` ke baad rehta hai.
-  `#` wala hissa kabhi kisi server (GitHub Pages bhi nahi) ko nahi jaata. Har sync message ko yeh key match karni padti hai,
-  warna connection turant band.
-- Broker ko sirf race ID ka SHA-256 hash dikhta hai, key nahi.
+  `#` wala hissa kabhi kisi server (GitHub Pages bhi nahi) ko nahi jaata.
+- Key kabhi network par nahi bheji jaati: dono phone HMAC challenge-response se ek-doosre ko verify karte hain.
+  Jo verify na ho, uska connection 20 second mein band, aur use koi data nahi milta.
+- Broker ko sirf ek SHA-256 hash (race ID + key se bana) dikhta hai — bina link ke koi aapko dhoondh bhi nahi sakta.
 - Partner se aaya data strict validate hota hai (length limits, allowed fields) aur sirf `textContent` se dikhaya jaata hai — XSS nahi.
 - Content-Security-Policy sirf apni files, Google Fonts aur PeerJS broker allow karti hai. PeerJS library repo mein hi vendored hai (`vendor/`, MIT license).
 - Invite link sirf partner ke saath share karein — jiske paas link hai woh race join kar sakta hai.
