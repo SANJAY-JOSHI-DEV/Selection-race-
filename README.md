@@ -6,6 +6,8 @@ Targets (chapters, PYQs, mock tests) add karo, clear karte jao, aur road par dik
 - **No backend, no sign-up.** Sab kuch aapke phone/browser ke `localStorage` mein save hota hai.
 - **Live sync:** jab dono ka app khula ho, dono browsers WebRTC se seedha jud jaate hain
   (PeerJS ka free public broker sirf pehchaan karwata hai; data aap dono ke beech direct jaata hai, encrypted).
+- **Mailbox relay (ntfy.sh):** har badlaav race ki key se end-to-end encrypt hokar ek free public relay par jaata hai. Isse sync tab bhi hota hai jab racers ek saath online na hon (relay ~12 ghante tak rakhta hai) aur jab mobile network direct connection block kare.
+- **Sync check:** Settings → *Sync check* mein race code (sab phones par same hona chahiye), connection status aur *Sync now*.
 - **Manual sync:** connect na ho to Settings → *Copy my sync code* → WhatsApp par bhejo → partner paste kare.
 - **Backup:** Settings → *Download backup* (JSON file). Restore bhi wahin se.
 - **Offline + Install:** App bina internet ke khulta aur chalta hai (service worker). Phone par *Install app* / *Add to Home screen* se app ban jaata hai.
@@ -31,6 +33,7 @@ Targets (chapters, PYQs, mock tests) add karo, clear karte jao, aur road par dik
   `#` wala hissa kabhi kisi server (GitHub Pages bhi nahi) ko nahi jaata.
 - Key kabhi network par nahi bheji jaati: dono phone HMAC challenge-response se ek-doosre ko verify karte hain.
   Jo verify na ho, uska connection 20 second mein band, aur use koi data nahi milta.
+- ntfy.sh ko sirf AES-GCM encrypted data aur ek hash wala topic naam dikhta hai — naam, targets, photo kuch bhi padha nahi ja sakta.
 - Broker ko sirf ek SHA-256 hash (race ID + key se bana) dikhta hai — bina link ke koi aapko dhoondh bhi nahi sakta.
 - Partner se aaya data strict validate hota hai (length limits, allowed fields) aur sirf `textContent` se dikhaya jaata hai — XSS nahi.
 - Content-Security-Policy sirf apni files, Google Fonts aur PeerJS broker allow karti hai. PeerJS library repo mein hi vendored hai (`vendor/`, MIT license).

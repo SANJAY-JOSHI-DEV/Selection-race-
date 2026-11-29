@@ -10,12 +10,17 @@
  *           broker only introduces them and only ever sees a hash. Each side
  *           proves it knows the race key with an HMAC challenge — the key
  *           itself never travels.
+ * Relay:    changes are also posted, end-to-end encrypted with the race key, to a
+ *           public ntfy.sh topic whose name is a hash of the key. Racers who were
+ *           offline pick them up later (ntfy keeps messages ~12 hours), and it
+ *           works on networks where direct WebRTC links are blocked.
  * Fallback: copy/paste sync code and backup file, both merge safely.
  */
 'use strict';
 (() => {
   const STORE = 'selrace:v1';
   const MAX_RACERS = 4;
+  const APP_VERSION = 4;
   const LIMITS = { title: 140, name: 24, targets: 1500, done: 4000, players: 16, msg: 2_000_000, photo: 60_000 };
   const SUBJECTS = [
     { id: 'phy', label: 'Physics', color: '#2F8F83' },
@@ -190,7 +195,15 @@
     return events;
   }
 
-  function defaults() { return { me: null, room: null, doc: emptyDoc(), prefs: { freeOrder: false, theme: 'system' }, seen: {}, host: false, hint: '', leaving: false }; }
+  const emptyDirty = () => ({ t: {}, d: {}, p: false });
+  function defaults() { return { me: null, room: null, doc: emptyDoc(), prefs: { freeOrder: false, theme: 'system' }, seen: {}, host: false, hint: '', leaving: false, dirty: emptyDirty(), relay: { t: 0, snap: 0 } }; }
+  function loadDirty(x) {
+    const out = emptyDirty();
+    if (!x || typeof x !== 'object') return out;
+    for (const k of ['t', 'd']) if (x[k] && typeof x[k] === 'object') for (const id of Object.keys(x[k]).slice(0, LIMITS.targets)) if (isId(id)) out[k][id] = 1;
+    out.p = x.p === true;
+    return out;
+  }
   function load() {
     try {
       const raw = localStorage.getItem(STORE);
@@ -208,6 +221,8 @@
           host: p.host === true || (p.me && p.me.slot === 'a'),
           hint: isPid(p.hint) ? p.hint : (p.me && p.me.slot === 'b' ? 'a' : ''),
           leaving: p.leaving === true,
+          dirty: loadDirty(p.dirty),
+          relay: { t: num(p.relay && p.relay.t), snap: num(p.relay && p.relay.snap) },
         };
       }
     } catch (e) { /* corrupted → fresh */ }
@@ -310,7 +325,9 @@
   function setTheme(t) { S.prefs.theme = t; save(); applyTheme(); if (S.me && list().length) renderPath({ scroll: 'none' }); }
 
   /* ---------------- Actions ---------------- */
-  function commit(opts = {}) { invalidate(); save(); render(opts); Sync.broadcast(); }
+  // Remember what *we* changed, so the relay can post just that.
+  function touch(kind, id) { if (kind === 'p') S.dirty.p = true; else S.dirty[kind][id] = 1; }
+  function commit(opts = {}) { invalidate(); save(); render(opts); Sync.broadcast(); Relay.changed(); }
 
   function addTargets(titles, subject) {
     const base = stamp();
@@ -319,6 +336,7 @@
     titles.slice(0, Math.max(0, room)).forEach((title, i) => {
       const id = randId(10);
       S.doc.targets[id] = { id, title, subject, order: base + i, by: S.me.pid, u: stamp(), deleted: false };
+      touch('t', id);
       added++;
     });
     if (added < titles.length) toast(`Limit reached — added ${added}`);
@@ -331,6 +349,7 @@
   function setDone(id, on) {
     const row = S.doc.done[S.me.pid] || (S.doc.done[S.me.pid] = {});
     row[id] = { on, at: on ? Date.now() : 0, u: stamp() };
+    touch('d', id);
   }
   // Levels that "move me back here" would un-mark
   function backList(t, L) {
@@ -351,6 +370,7 @@
     const p = { name, u: stamp(), joined: (prev && prev.joined) || Date.now() };
     if (photo) p.photo = photo;
     S.doc.players[S.me.pid] = p;
+    touch('p');
   }
 
   /* ---------------- Photo processing (shrinks to a small square JPEG) ---------------- */
@@ -498,7 +518,7 @@
     if (!S.host) {
       slot.append(el('div', { class: 'card invite' },
         el('h3', { text: 'Connecting to the race…' }),
-        el('p', { text: 'The road appears here as soon as the person who invited you has the app open. If it doesn’t connect, ask them for a sync code and paste it in Settings → Manual sync.' }),
+        el('p', { text: `Race code ${raceCode()} — it should match the code in the inviter’s Settings. Their road appears here within a minute once they open the app (it can take until they next open it).` }),
         el('div', { class: 'row' }, el('button', { class: 'btn btn-soft', type: 'button', onclick: openSettings }, el('span', { text: 'Open manual sync' })))));
       return;
     }
@@ -797,7 +817,7 @@
         el('div', { class: 'subtle-actions' },
           el('button', { class: 'btn btn-soft btn-sm', type: 'button', onclick: () => openEdit(id) }, el('span', { text: 'Edit' })),
           el('button', { class: 'btn btn-danger btn-sm', type: 'button', onclick: () => confirmSheet('Delete this level?', `“${t.title}” will be removed for every racer.`, 'Delete', () => {
-            S.doc.targets[id] = { ...t, title: '', deleted: true, u: stamp() };
+            S.doc.targets[id] = { ...t, title: '', deleted: true, u: stamp() }; touch('t', id);
             commit({ scroll: 'none' }); toast('Level deleted');
           }) }, el('span', { text: 'Delete' }))),
       ];
@@ -859,7 +879,7 @@
       const saveIt = () => {
         const title = str(input.value, LIMITS.title);
         if (!title) { toast('Title can’t be empty'); return; }
-        S.doc.targets[id] = { ...t, title, subject, u: stamp() };
+        S.doc.targets[id] = { ...t, title, subject, u: stamp() }; touch('t', id);
         closeSheet(); commit({ scroll: 'none' }); toast('Saved');
       };
       input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); saveIt(); } });
@@ -898,7 +918,7 @@
 
   /* ---------------- Leaving a race ---------------- */
   function eraseLocal() {
-    Sync.stop();
+    stopSync();
     try { localStorage.removeItem(STORE); } catch (e) {}
     const theme = S.prefs.theme;
     S = defaults(); S.prefs.theme = theme; save(); invalidate(); Road.lastMe = null; Road.built = false;
@@ -907,6 +927,7 @@
   }
   function markLeft() {
     S.doc.players[S.me.pid] = { name: '', left: true, u: stamp(), joined: (S.doc.players[S.me.pid] || {}).joined || 0 };
+    touch('p');
     S.leaving = true;
   }
   function leaveRace() {
@@ -914,17 +935,13 @@
       confirmSheet('Leave this race?', 'You’re the only racer. Everything will be erased from this phone.', 'Leave and erase', eraseLocal);
       return;
     }
-    if (Sync.live()) {
-      confirmSheet('Leave this race?', 'Your name, photo and progress will be removed for everyone, and the race will be erased from this phone.', 'Leave race', () => {
-        markLeft(); commit({ scroll: 'none' });
-        toast('Leaving…');
-        setTimeout(eraseLocal, 2500);
-      });
-      return;
-    }
-    confirmSheet('Leave this race?', 'Nobody else is online right now. Choose “Leave” and keep the app open once while someone is online — your name and progress then disappear for everyone, and this phone is erased automatically.',
-      'Leave (remove me for everyone)', () => { markLeft(); commit({ scroll: 'none' }); Sync.start(); },
-      el('button', { class: 'btn btn-danger btn-block', type: 'button', onclick: () => { closeSheet(); eraseLocal(); } }, el('span', { text: 'Only erase from this phone' })));
+    confirmSheet('Leave this race?', 'Your name, photo and progress will be removed for everyone, and the race will be erased from this phone. Keep the app open for a few seconds after tapping.', 'Leave race', async () => {
+      markLeft(); commit({ scroll: 'none' });
+      toast('Leaving…');
+      const sent = Sync.live() || await Relay.flush();
+      if (sent) setTimeout(eraseLocal, 2500);
+      else toast('Couldn’t reach the others yet — it will finish next time you’re online');
+    }, el('button', { class: 'btn btn-danger btn-block', type: 'button', onclick: () => { closeSheet(); eraseLocal(); } }, el('span', { text: 'Only erase from this phone' })));
   }
 
   /* ---------------- Install (PWA) ---------------- */
@@ -951,6 +968,27 @@
     return el('div', { class: 'set-group' }, body);
   }
 
+  const raceCode = () => (S.room.id.slice(0, 4) + '-' + S.room.id.slice(4, 8)).toUpperCase();
+  function syncCheckGroup() {
+    const live = [...Sync.livePids()].map(nameOf).filter(Boolean);
+    const direct = live.length ? `Connected to ${live.join(', ')}` : ({ connecting: 'Connecting…', waiting: 'Nobody else online right now', offline: 'Offline', dup: 'Open in another tab', nolib: 'Not available on this browser', off: 'Off' }[Sync.status] || 'Not connected');
+    const relay = ({ ok: 'Connected', connecting: 'Connecting…', offline: 'Offline', off: 'Off', error: 'Can’t reach it right now' }[Relay.status]) + (Relay.lastRecv ? ` · got an update ${ago(Relay.lastRecv)}` : '');
+    const pend = Relay.pending();
+    const row = (k, v) => [el('dt', { text: k }), el('dd', { text: v })];
+    return el('div', { class: 'set-group' },
+      el('h3', { text: 'Sync check' }),
+      el('p', { text: 'If someone’s progress isn’t showing, compare the race code on both phones first — it must be the same. If it isn’t, they’re in a different race: open your invite link on their phone.' }),
+      el('dl', { class: 'kv' },
+        row('Race code', raceCode()),
+        row('Direct link', direct),
+        row('Mailbox relay', relay),
+        row('Waiting to send', pend ? `${pend} change${pend > 1 ? 's' : ''}` : 'Nothing — all sent'),
+        Relay.err && Relay.status === 'ok' ? row('Note', Relay.err) : null,
+        row('App version', String(APP_VERSION))),
+      Sync.oldPeer ? el('p', { class: 'note', style: { margin: '0 0 12px' }, text: 'A racer is using an old version of the app. Ask them to close it fully and open it again (twice if needed).' }) : null,
+      el('button', { class: 'btn btn-ink btn-sm', type: 'button', onclick: () => { S.relay.snap = 0; save(); Sync.start(); Relay.start(); closeSheet(); toast('Syncing everything now…'); } }, el('span', { text: 'Sync now' })));
+  }
+
   /* ---------------- Settings ---------------- */
   function openSettings() {
     openSheet(() => {
@@ -969,6 +1007,7 @@
             el('div', { class: 'row', style: { flexWrap: 'nowrap', minWidth: '0' } }, avatar(S.me.pid),
               el('div', { style: { minWidth: '0' } }, el('h3', { text: S.me.name }), el('p', { style: { margin: '0' }, text: 'Photo & name other racers see' }))),
             el('button', { class: 'btn btn-soft btn-sm', type: 'button', onclick: openProfile }, el('span', { text: 'Edit' })))),
+        syncCheckGroup(),
         el('div', { class: 'set-group' }, el('h3', { text: 'Appearance' }), el('p', { text: 'Auto follows your phone’s setting.' }), el('div', { class: 'seg' }, themeBtns)),
         installGroup(),
         el('div', { class: 'set-group' },
@@ -1001,7 +1040,7 @@
           el('h3', { text: 'Leave race' }),
           el('p', { text: 'Removes your name, photo and progress for everyone, and erases the race from this phone.' }),
           el('button', { class: 'btn btn-danger btn-sm', type: 'button', onclick: leaveRace }, el('span', { text: 'Leave this race' }))),
-        el('p', { class: 'hint', style: { textAlign: 'center', marginTop: '6px' }, text: `Race ${S.room.id}` }),
+        el('p', { class: 'hint', style: { textAlign: 'center', marginTop: '6px' }, text: `Race code ${raceCode()}` }),
       ];
     });
   }
@@ -1040,10 +1079,10 @@
         mergeDoc(S.doc, d); invalidate(); save(); render({ scroll: 'none' }); Sync.broadcast(); closeSheet(); toast('Backup merged');
       } else if (o.room && isId(o.room.id) && isKey(o.room.key) && isPid(pid)) {
         confirmSheet('Restore a different race?', 'This backup is from another race. It will replace the race on this device.', 'Replace', () => {
-          Sync.stop();
+          stopSync();
           S = { ...defaults(), me: { pid, name: str(o.me.name, LIMITS.name) || 'Me' }, room: { id: o.room.id, key: o.room.key }, doc: d, host: o.host === true,
             prefs: { freeOrder: !!(o.prefs && o.prefs.freeOrder), theme: S.prefs.theme } };
-          invalidate(); save(); Road.lastMe = null; render(); Sync.start(); toast('Backup restored');
+          invalidate(); save(); Road.lastMe = null; render(); startSync(); toast('Backup restored');
         });
       } else throw 0;
     }).catch(() => toast('Could not read that backup file'));
@@ -1062,11 +1101,11 @@
     if (join) { S.room = { id: join.id, key: join.key }; S.hint = join.via; S.host = false; }
     else { S.room = { id: randId(10), key: randId(28) }; S.host = true; }
     setProfile(name, photo);
-    invalidate(); save(); requestPersistence(); Road.lastMe = null; render(); Sync.start();
+    invalidate(); save(); requestPersistence(); Road.lastMe = null; render(); startSync();
   }
 
   function showOnboarding() {
-    Sync.stop();
+    stopSync();
     $('#app').hidden = true;
     $('#jump').hidden = true;
     document.body.className = pendingJoin ? 'me-1' : 'me-0';
@@ -1111,19 +1150,40 @@
     }
     setTimeout(() => confirmSheet('Join the new race?', 'You opened an invite to a different race. Your current race will be downloaded as a backup, then replaced on this device.', 'Back up & join', () => {
       exportFile();
-      Sync.stop();
+      stopSync();
       startRace(S.me.name, photoOf(S.me.pid), j);
     }), 300);
+  }
+
+  /* ---------------- Merging changes that arrive from other racers ---------------- */
+  function applyIncoming(d) {
+    const L0 = list(), before = Object.fromEntries(active().map(p => [p, curIndex(p, L0)]));
+    const ev = mergeDoc(S.doc, d);
+    if (!ev.length) return ev;
+    invalidate(); save();
+    Sync.broadcast(); // pass it on to anyone connected directly
+    if (S.leaving) return ev;
+    render({ scroll: 'none' });
+    if (ev.some(e => e.type === 'player')) Sync.dialAll();
+    const L = list();
+    const joined = ev.find(e => e.type === 'player' && e.joined && e.pid !== S.me.pid);
+    const left = ev.find(e => e.type === 'player' && e.left && e.pid !== S.me.pid);
+    const mover = active().find(p => p !== S.me.pid && before[p] !== undefined && curIndex(p, L) !== before[p]);
+    if (joined && nameOf(joined.pid)) toast(`${nameOf(joined.pid)} joined the race`);
+    else if (left) toast('A racer left the race');
+    else if (mover) toast(curIndex(mover, L) > before[mover] ? `${nameOf(mover)} moved to level ${Math.min(curIndex(mover, L) + 1, L.length)}` : `${nameOf(mover)} moved back to level ${curIndex(mover, L) + 1}`);
+    else if (ev.some(e => e.type === 'target')) toast('The road was updated');
+    return ev;
   }
 
   /* ---------------- Live sync over WebRTC (PeerJS), as a small mesh ---------------- */
   const STATUS = {
     off: 'Solo', connecting: 'Connecting…', waiting: 'Racers away', live: 'Live',
-    offline: 'Offline', dup: 'Open elsewhere', nolib: 'Manual sync',
+    offline: 'Offline', dup: 'Open elsewhere', nolib: 'Manual sync', synced: 'Synced',
   };
   const peerIdFor = async pid => 'sr2-' + (await sha256hex(`selection-race|${S.room.id}|${S.room.key}|${pid}`)).slice(0, 40);
   const Sync = {
-    peer: null, conns: new Set(), status: 'off', retryT: 0, restartT: 0, pingT: 0, gen: 0, full: false,
+    peer: null, conns: new Set(), status: 'off', retryT: 0, restartT: 0, pingT: 0, gen: 0, full: false, oldPeer: 0,
     set(s) {
       const was = this.status;
       this.status = s;
@@ -1134,6 +1194,7 @@
       const pill = $('#statusPill'); if (!pill) return;
       let s = this.status;
       if (!navigator.onLine && s !== 'live') s = 'offline';
+      else if (s !== 'live' && Relay.status === 'ok') s = 'synced';
       pill.dataset.s = s;
       const n = this.livePids().size;
       pill.querySelector('.status-text').textContent = s === 'offline' ? 'Offline · saved' : s === 'live' && n > 1 ? `Live · ${n}` : (STATUS[s] || s);
@@ -1220,7 +1281,7 @@
       this.conns.add(c);
       c._authed = false;
       c._nonce = randId(24);
-      c.on('open', () => { try { c.send({ t: 'hi', v: 3, pid: S.me.pid, nonce: c._nonce }); } catch (e) {} });
+      c.on('open', () => { try { c.send({ t: 'hi', v: APP_VERSION, pid: S.me.pid, nonce: c._nonce }); } catch (e) {} });
       // Process messages strictly in order (the key check is async)
       c._q = Promise.resolve();
       c.on('data', m => { c._q = c._q.then(() => this.onData(c, m)).catch(() => {}); });
@@ -1240,6 +1301,12 @@
     async onData(c, m) {
       if (!m || typeof m !== 'object' || typeof m.t !== 'string') return;
       try { if (JSON.stringify(m).length > LIMITS.msg) { c.close(); return; } } catch (e) { c.close(); return; }
+      if (m.t === 'hi' && !m.pid && m.slot) {
+        this.oldPeer = Date.now();
+        toast('A racer has an old version — ask them to close and reopen the app');
+        try { c.close(); } catch (e) {}
+        return;
+      }
       if (m.t === 'hi') {
         // Prove we know the key without sending it: HMAC(key, theirNonce|myPid)
         const bad = !isPid(m.pid) || m.pid === S.me.pid || typeof m.nonce !== 'string' || !/^[a-z0-9]{24}$/.test(m.nonce) || c._pid || (c._target && m.pid !== c._target);
@@ -1286,22 +1353,7 @@
       if (m.t !== 'doc') return;
       const d = sanitizeDoc(m.doc);
       if (!d) return;
-      const L0 = list(), before = Object.fromEntries(active().map(p => [p, curIndex(p, L0)]));
-      const ev = mergeDoc(S.doc, d);
-      if (!ev.length) return;
-      invalidate(); save();
-      if (S.leaving) { if (S.doc.players[S.me.pid] && S.doc.players[S.me.pid].left) this.broadcast(); return; }
-      render({ scroll: 'none' });
-      if (ev.some(e => e.type === 'player')) this.dialAll();
-      // Tell the user what changed
-      const L = list();
-      const joined = ev.find(e => e.type === 'player' && e.joined && e.pid !== S.me.pid);
-      const left = ev.find(e => e.type === 'player' && e.left && e.pid !== S.me.pid);
-      const mover = active().find(p => p !== S.me.pid && before[p] !== undefined && curIndex(p, L) !== before[p]);
-      if (joined && nameOf(joined.pid)) toast(`${nameOf(joined.pid)} joined the race`);
-      else if (left) toast('A racer left the race');
-      else if (mover) toast(curIndex(mover, L) > before[mover] ? `${nameOf(mover)} moved to level ${Math.min(curIndex(mover, L) + 1, L.length)}` : `${nameOf(mover)} moved back to level ${curIndex(mover, L) + 1}`);
-      else if (ev.some(e => e.type === 'target')) toast('The road was updated');
+      applyIncoming(d);
     },
     // Our doc goes out only after BOTH proofs: we verified them, and we sent ours
     // (the channel is ordered, so they have verified us before the doc arrives).
@@ -1315,6 +1367,166 @@
       for (const c of this.conns) if (c.open && c._authed && c._sentDoc) { try { c.send({ t: 'doc', doc: S.doc }); } catch (e) {} }
     },
   };
+
+  /* ---------------- Mailbox relay over ntfy.sh (end-to-end encrypted) ---------------- */
+  const RELAY = 'https://ntfy.sh';
+  const CHUNK = 3300; // ntfy keeps a message as text up to 4096 bytes
+  function bytesToB64url(bytes) {
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  const b64urlToBytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+  async function pipeBytes(bytes, stream) { return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer()); }
+  const Relay = {
+    es: null, topic: '', key: null, status: 'off', errT: 0, flushAt: 0, err: '', gen: 0, lastRecv: 0, lastSent: 0,
+    parts: new Map(), seenMsgs: new Set(), flushT: 0, keepT: 0, saveT: 0, busy: false, blockedUntil: 0,
+    set(st, err = '') { this.status = st; this.err = err; Sync.paintStatus(); },
+    async keys() {
+      // Topic name and AES key both come from the secret race key; ntfy only sees ciphertext.
+      this.topic = 'sr' + (await sha256hex(`selection-race-topic|${S.room.id}|${S.room.key}`)).slice(0, 40);
+      const raw = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`selection-race-relay|${S.room.id}|${S.room.key}`));
+      this.key = await crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+    },
+    async start() {
+      this.stop();
+      if (!S.me || !S.room || !window.crypto || !crypto.subtle || typeof EventSource !== 'function') return;
+      if (!navigator.onLine) { this.set('offline'); return; }
+      const gen = ++this.gen;
+      try { await this.keys(); } catch (e) { this.set('error', 'Encryption not supported here'); return; }
+      if (gen !== this.gen) return;
+      const now = Math.floor(Date.now() / 1000);
+      const since = S.relay.t ? String(Math.max(S.relay.t - 120, now - 13 * 3600)) : 'all';
+      this.set('connecting');
+      const es = new EventSource(`${RELAY}/${this.topic}/sse?since=${since}`);
+      this.es = es;
+      es.onopen = () => { if (this.es !== es) return; clearTimeout(this.errT); this.set('ok'); this.flushSoon(1200); };
+      es.onmessage = e => { if (this.es === es) this.onEvent(e.data); };
+      // EventSource reconnects by itself; only call it an error if it stays down.
+      es.onerror = () => {
+        if (this.es !== es) return;
+        clearTimeout(this.errT);
+        const fail = () => { if (this.es === es && es.readyState !== 1) this.set(navigator.onLine ? 'error' : 'offline', 'Can’t reach the relay right now'); };
+        if (es.readyState === 2) fail(); else this.errT = setTimeout(fail, 15000);
+      };
+      this.flushSoon(2500);
+      clearInterval(this.keepT);
+      this.keepT = setInterval(() => this.flushSoon(0), 30 * 60 * 1000);
+    },
+    stop() {
+      this.gen++;
+      if (this.es) { try { this.es.close(); } catch (e) {} }
+      this.es = null;
+      clearInterval(this.keepT); clearTimeout(this.flushT); this.flushT = 0; clearTimeout(this.errT);
+      this.key = null;
+      this.set('off');
+    },
+    pending() { return Object.keys(S.dirty.t).length + Object.keys(S.dirty.d).length + (S.dirty.p ? 1 : 0); },
+    changed() { this.flushSoon(2500); },
+    // Schedules a send; never pushes back a send that's already due sooner.
+    flushSoon(ms) {
+      const at = Date.now() + ms;
+      if (this.flushT && this.flushAt <= at) return;
+      clearTimeout(this.flushT);
+      this.flushAt = at;
+      this.flushT = setTimeout(() => { this.flushT = 0; this.flush(); }, ms);
+    },
+    async seal(obj) {
+      let bytes = new TextEncoder().encode(JSON.stringify(obj)), flag = 0;
+      if (typeof CompressionStream === 'function') { bytes = await pipeBytes(bytes, new CompressionStream('gzip')); flag = 1; }
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, this.key, bytes));
+      const out = new Uint8Array(13 + ct.length);
+      out[0] = flag; out.set(iv, 1); out.set(ct, 13);
+      return bytesToB64url(out);
+    },
+    async open(text) {
+      if (text.length > LIMITS.msg * 1.5) throw new Error('too big');
+      const all = b64urlToBytes(text);
+      let bytes = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: all.slice(1, 13) }, this.key, all.slice(13)));
+      if (all[0] === 1) bytes = await pipeBytes(bytes, new DecompressionStream('gzip'));
+      if (bytes.length > LIMITS.msg * 2) throw new Error('too big');
+      return JSON.parse(new TextDecoder().decode(bytes));
+    },
+    async onEvent(data) {
+      let o;
+      try { o = JSON.parse(data); } catch (e) { return; }
+      if (!o || o.event !== 'message' || typeof o.message !== 'string') return;
+      if (num(o.time) > S.relay.t) { S.relay.t = num(o.time); clearTimeout(this.saveT); this.saveT = setTimeout(save, 2000); }
+      const m = /^SR3\|([a-z0-9]{1,16})\|([a-z0-9]{8,16})\|(\d{1,3})\|(\d{1,3})\|([A-Za-z0-9_-]+)$/.exec(o.message);
+      if (!m) return;
+      const from = m[1], mid = m[2], i = +m[3], n = +m[4];
+      if (from === S.me.pid || this.seenMsgs.has(mid) || n < 1 || n > 300 || i >= n) return;
+      let entry = this.parts.get(mid);
+      if (!entry) {
+        if (this.parts.size > 60) this.parts.delete(this.parts.keys().next().value);
+        entry = { n, got: new Array(n), count: 0 };
+        this.parts.set(mid, entry);
+      }
+      if (entry.n !== n || entry.got[i] != null) return;
+      entry.got[i] = m[5]; entry.count++;
+      if (entry.count < n) return;
+      this.parts.delete(mid); this.seenMsgs.add(mid);
+      try {
+        const payload = await this.open(entry.got.join(''));
+        if (!payload || payload.from !== from) return;
+        const d = sanitizeDoc(payload.d);
+        if (!d) return;
+        this.lastRecv = Date.now();
+        if (num(o.time) && active().includes(from)) S.seen[from] = Math.max(S.seen[from] || 0, num(o.time) * 1000);
+        applyIncoming(d);
+      } catch (e) { /* not for us, or corrupted */ }
+    },
+    // Posts what we changed (or, every few hours, everything we know).
+    async flush() {
+      if (this.busy || !this.key || !navigator.onLine || !S.me || !S.room) return false;
+      if (Date.now() < this.blockedUntil) { this.flushSoon(this.blockedUntil - Date.now() + 1000); return false; }
+      const now = Date.now();
+      const snap = !S.relay.snap || now - S.relay.snap > 6 * 3600 * 1000;
+      if (!snap && !this.pending()) return true;
+      this.busy = true;
+      const taken = JSON.parse(JSON.stringify(S.dirty));
+      try {
+        let d = S.doc;
+        if (!snap) {
+          d = emptyDoc();
+          for (const id of Object.keys(taken.t)) if (S.doc.targets[id]) d.targets[id] = S.doc.targets[id];
+          const row = S.doc.done[S.me.pid] || {}, out = {};
+          for (const id of Object.keys(taken.d)) if (row[id]) out[id] = row[id];
+          d.done[S.me.pid] = out;
+          if (taken.p && S.doc.players[S.me.pid]) d.players[S.me.pid] = S.doc.players[S.me.pid];
+        }
+        await this.post(await this.seal({ v: APP_VERSION, from: S.me.pid, k: snap ? 'snap' : 'delta', d }));
+        for (const id of Object.keys(taken.t)) delete S.dirty.t[id];
+        for (const id of Object.keys(taken.d)) delete S.dirty.d[id];
+        if (taken.p) S.dirty.p = false;
+        if (snap) S.relay.snap = now;
+        this.lastSent = now; this.err = '';
+        save();
+        if (S.leaving && S.doc.players[S.me.pid] && S.doc.players[S.me.pid].left) setTimeout(eraseLocal, 2000);
+        if (this.pending()) this.flushSoon(1500);
+        return true;
+      } catch (e) {
+        if (e && e.status === 429) { this.blockedUntil = Date.now() + 15 * 60 * 1000; this.err = 'Relay is rate-limiting — will retry in a bit'; }
+        else this.err = 'Couldn’t send — will retry';
+        this.flushSoon(60000);
+        return false;
+      } finally { this.busy = false; }
+    },
+    async post(sealed) {
+      const mid = randId(10), n = Math.ceil(sealed.length / CHUNK);
+      if (n > 300) throw new Error('too big');
+      for (let i = 0; i < n; i++) {
+        const body = `SR3|${S.me.pid}|${mid}|${i}|${n}|${sealed.slice(i * CHUNK, (i + 1) * CHUNK)}`;
+        const res = await fetch(`${RELAY}/${this.topic}`, { method: 'POST', body, cache: 'no-store', referrerPolicy: 'no-referrer', credentials: 'omit' });
+        if (!res.ok) { const err = new Error('post failed'); err.status = res.status; throw err; }
+        if (i + 1 < n) await new Promise(r => setTimeout(r, 300));
+      }
+      this.seenMsgs.add(mid);
+    },
+  };
+  function startSync() { Sync.start(); Relay.start(); }
+  function stopSync() { Sync.stop(); Relay.stop(); }
 
   /* ---------------- Toast & confetti ---------------- */
   let toastT = 0;
@@ -1356,7 +1568,9 @@
   $('#statusPill').addEventListener('click', () => {
     const s = Sync.status;
     if (s !== 'live') Sync.start(); else Sync.dialAll();
+    if (Relay.status !== 'ok') Relay.start(); else Relay.flushSoon(0);
     toast(s === 'live' ? 'Live — changes appear instantly for racers who are online'
+      : Relay.status === 'ok' ? 'Synced — your changes reach the others even if they open the app later'
       : !navigator.onLine ? 'No internet — everything is saved; it syncs when you’re back online'
       : s === 'nolib' ? 'Live sync unavailable — use the sync code in Settings'
       : 'Trying to connect… other racers need the app open too');
@@ -1371,17 +1585,28 @@
   let rT = 0, lastW = innerWidth;
   window.addEventListener('resize', () => { clearTimeout(rT); rT = setTimeout(() => { if (innerWidth !== lastW && S.me) { lastW = innerWidth; renderPath({ scroll: 'none' }); } else paintWindow(); }, 150); });
   if (darkQuery.addEventListener) darkQuery.addEventListener('change', () => { if (S.prefs.theme === 'system') { applyTheme(); if (S.me && list().length) renderPath({ scroll: 'none' }); } });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && S.me && S.room && !Sync.live()) Sync.start(); });
-  window.addEventListener('online', () => { Sync.paintStatus(); if (S.me && S.room) Sync.start(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden || !S.me || !S.room) return;
+    if (!Sync.live()) Sync.start();
+    if (Relay.status !== 'ok') Relay.start(); else Relay.flushSoon(500);
+  });
+  window.addEventListener('online', () => { Sync.paintStatus(); if (S.me && S.room) startSync(); });
   window.addEventListener('offline', () => Sync.paintStatus());
-  window.addEventListener('hashchange', () => { if (parseJoin()) { handleJoinLink(); render(); if (S.me && S.room) Sync.start(); } });
+  window.addEventListener('hashchange', () => { if (parseJoin()) { handleJoinLink(); render(); if (S.me && S.room) startSync(); } });
   // Another tab changed storage → reload state
   window.addEventListener('storage', e => { if (e.key === STORE) { S = load(); invalidate(); render({ scroll: 'none' }); } });
   // Refresh "last seen" labels every minute
   setInterval(() => { if (S.me && S.room && !$('#app').hidden && $('#sheet').hidden) renderScore(); }, 60000);
 
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      // A new version of the app just took over: reload once so old and new code never mix.
+      if (!hadController || reloading || !S.me || !$('#sheet').hidden) return;
+      reloading = true; location.reload();
+    });
+    navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => {});
   }
 
   // v1/v2 races stored racers as 'a'/'b' without a join time; keep their old colours.
@@ -1393,5 +1618,5 @@
   handleJoinLink();
   if (S.me) requestPersistence();
   render({ instant: true });
-  if (S.me && S.room) Sync.start();
+  if (S.me && S.room) startSync();
 })();
