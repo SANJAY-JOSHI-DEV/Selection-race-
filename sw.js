@@ -1,6 +1,6 @@
 /* Offline support: the app shell is cached, so the app opens without internet.
  * Your race data is never cached here — it lives in localStorage on the device. */
-const VERSION = 'sr-v2';
+const VERSION = 'sr-v3';
 const SHELL = [
   './', './index.html', './styles.css', './app.js', './theme.js', './vendor/peerjs.min.js',
   './manifest.webmanifest', './icon.svg', './icons/icon-192.png', './icons/icon-512.png',
