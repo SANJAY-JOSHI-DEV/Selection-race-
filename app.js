@@ -20,7 +20,7 @@
 (() => {
   const STORE = 'selrace:v1';
   const MAX_RACERS = 4;
-  const APP_VERSION = 4;
+  const APP_VERSION = 5;
   const LIMITS = { title: 140, name: 24, targets: 1500, done: 4000, players: 16, msg: 2_000_000, photo: 60_000 };
   const SUBJECTS = [
     { id: 'phy', label: 'Physics', color: '#2F8F83' },
@@ -196,7 +196,7 @@
   }
 
   const emptyDirty = () => ({ t: {}, d: {}, p: false });
-  function defaults() { return { me: null, room: null, doc: emptyDoc(), prefs: { freeOrder: false, theme: 'system' }, seen: {}, host: false, hint: '', leaving: false, dirty: emptyDirty(), relay: { t: 0, snap: 0 } }; }
+  function defaults() { return { me: null, room: null, doc: emptyDoc(), prefs: { freeOrder: false, theme: 'system' }, seen: {}, host: false, hint: '', leaving: false, claim: false, dirty: emptyDirty(), relay: { t: 0, snap: 0 } }; }
   function loadDirty(x) {
     const out = emptyDirty();
     if (!x || typeof x !== 'object') return out;
@@ -204,35 +204,77 @@
     out.p = x.p === true;
     return out;
   }
-  function load() {
+  // Safety nets so a race is never lost: a mirror copy of the current race, and a
+  // vault of earlier races that were replaced or couldn't be read.
+  const BACKUP = 'selrace:backup', VAULT = 'selrace:vault', LEFT = 'selrace:left';
+  function readJSON(k) { try { const r = localStorage.getItem(k); return r ? JSON.parse(r) : null; } catch (e) { return null; } }
+  function parseState(p) {
+    if (!p || typeof p !== 'object') return null;
+    const pid = p.me && (p.me.pid || p.me.slot);
+    const me = p.me && isPid(pid) && str(p.me.name, LIMITS.name) ? { pid, name: str(p.me.name, LIMITS.name) } : null;
+    const room = p.room && isId(p.room.id) && isKey(p.room.key) ? { id: p.room.id, key: p.room.key } : null;
+    const prefs = p.prefs || {};
+    const seen = {};
+    if (p.seen && typeof p.seen === 'object') for (const [k, v] of Object.entries(p.seen)) if (isPid(k) && num(v)) seen[k] = num(v);
+    return {
+      me, room, doc: sanitizeDoc(p.doc) || emptyDoc(), seen,
+      prefs: { freeOrder: !!prefs.freeOrder, theme: ['light', 'dark'].includes(prefs.theme) ? prefs.theme : 'system' },
+      host: p.host === true || (p.me && p.me.slot === 'a'),
+      hint: isPid(p.hint) ? p.hint : (p.me && p.me.slot === 'b' ? 'a' : ''),
+      leaving: p.leaving === true,
+      claim: p.claim === true,
+      dirty: loadDirty(p.dirty),
+      relay: { t: num(p.relay && p.relay.t), snap: num(p.relay && p.relay.snap) },
+    };
+  }
+  const hasRace = st => !!(st && st.me && st.room);
+  const raceSize = st => Object.values(st.doc.targets).filter(t => !t.deleted).length;
+  function stash(raw, why) {
     try {
-      const raw = localStorage.getItem(STORE);
-      if (raw) {
-        const p = JSON.parse(raw);
-        const pid = p.me && (p.me.pid || p.me.slot);
-        const me = p.me && isPid(pid) && str(p.me.name, LIMITS.name) ? { pid, name: str(p.me.name, LIMITS.name) } : null;
-        const room = p.room && isId(p.room.id) && isKey(p.room.key) ? { id: p.room.id, key: p.room.key } : null;
-        const prefs = p.prefs || {};
-        const seen = {};
-        if (p.seen && typeof p.seen === 'object') for (const [k, v] of Object.entries(p.seen)) if (isPid(k) && num(v)) seen[k] = num(v);
-        return {
-          me, room, doc: sanitizeDoc(p.doc) || emptyDoc(), seen,
-          prefs: { freeOrder: !!prefs.freeOrder, theme: ['light', 'dark'].includes(prefs.theme) ? prefs.theme : 'system' },
-          host: p.host === true || (p.me && p.me.slot === 'a'),
-          hint: isPid(p.hint) ? p.hint : (p.me && p.me.slot === 'b' ? 'a' : ''),
-          leaving: p.leaving === true,
-          dirty: loadDirty(p.dirty),
-          relay: { t: num(p.relay && p.relay.t), snap: num(p.relay && p.relay.snap) },
-        };
-      }
-    } catch (e) { /* corrupted → fresh */ }
-    return defaults();
+      const st = parseState(typeof raw === 'string' ? JSON.parse(raw) : raw);
+      if (!hasRace(st)) return;
+      const text = typeof raw === 'string' ? raw : JSON.stringify(raw);
+      const vault = (readJSON(VAULT) || []).filter(v => v && v.room !== st.room.id);
+      vault.push({ at: Date.now(), why, room: st.room.id, raw: text });
+      while (vault.length > 5) vault.shift();
+      localStorage.setItem(VAULT, JSON.stringify(vault));
+    } catch (e) { /* storage full — nothing else to do */ }
+  }
+  function vaultList() {
+    return (readJSON(VAULT) || []).map((v, i) => {
+      try { const st = parseState(JSON.parse(v.raw)); return hasRace(st) ? { i, at: v.at, st } : null; } catch (e) { return null; }
+    }).filter(Boolean).reverse();
+  }
+  let restoredFromBackup = false;
+  function load() {
+    let main = null;
+    try { main = parseState(JSON.parse(localStorage.getItem(STORE) || 'null')); }
+    catch (e) { stash(localStorage.getItem(STORE), 'unreadable'); }
+    if (hasRace(main)) {
+      // If something replaced the race without keeping it (e.g. an old cached copy of the app
+      // started a new race), the mirror still holds the earlier one: keep it restorable.
+      const mirrorRaw = (() => { try { return localStorage.getItem(BACKUP); } catch (e) { return null; } })();
+      const mirror = mirrorRaw ? parseState(readJSON(BACKUP)) : null;
+      if (hasRace(mirror) && mirror.room.id !== main.room.id && raceSize(mirror)) stash(mirrorRaw, 'replaced');
+      return main;
+    }
+    // The main copy is missing or has no race: bring the race back from the mirror,
+    // unless the user deliberately left it on this phone.
+    let left = false;
+    try { left = !!localStorage.getItem(LEFT); } catch (e) {}
+    const mirror = left ? null : parseState(readJSON(BACKUP));
+    if (hasRace(mirror)) { restoredFromBackup = true; if (main) mirror.prefs = main.prefs; return mirror; }
+    return main ? { ...defaults(), prefs: main.prefs } : defaults();
   }
   let S = load();
   function save() {
-    try { localStorage.setItem(STORE, JSON.stringify(S)); }
-    catch (e) { toast('Could not save on this device — storage is full or blocked'); }
+    try {
+      const text = JSON.stringify(S);
+      localStorage.setItem(STORE, text);
+      if (hasRace(S)) localStorage.setItem(BACKUP, text);
+    } catch (e) { toast('Could not save on this device — storage is full or blocked'); }
   }
+  if (restoredFromBackup) save();
   let clock = 0;
   const stamp = () => (clock = Math.max(Date.now(), clock + 1));
 
@@ -496,9 +538,32 @@
   }
 
   function inviteLink() { return `${location.origin}${location.pathname}#join=${S.room.id}.${S.room.key}.${S.me.pid}`; }
+  function claimRacer(pid) {
+    const p = S.doc.players[pid];
+    if (!p || p.left) return;
+    const old = S.me.pid;
+    S.doc.players[old] = { name: '', left: true, u: stamp(), joined: (S.doc.players[old] || {}).joined || 0 };
+    S.me = { pid, name: p.name };
+    S.claim = false; S.relay.snap = 0; S.dirty = emptyDirty();
+    invalidate(); save(); Road.lastMe = null; render(); startSync();
+    toast(`Welcome back, ${p.name} — your progress is restored`);
+  }
   function renderInvite() {
     const slot = $('#inviteSlot');
     slot.replaceChildren();
+    if (IN_APP) slot.append(el('div', { class: 'card banner' }, el('h3', { text: 'Open in your browser' }), inAppNote()));
+    if (restoredFromBackup) {
+      restoredFromBackup = false;
+      setTimeout(() => toast('Your race was restored from this phone’s backup'), 600);
+    }
+    const claimable = S.claim && !S.leaving ? others().filter(p => p !== S.hint && !doneCount(S.me.pid, list())) : [];
+    if (claimable.length) {
+      slot.append(el('div', { class: 'card invite' },
+        el('h3', { text: 'Were you already in this race?' }),
+        el('p', { text: 'If your race disappeared from this phone, tap your old name to get your progress back.' }),
+        el('div', { class: 'stack' }, claimable.map(pid => el('button', { class: `btn btn-soft btn-block`, type: 'button', onclick: () => confirmSheet(`Are you ${nameOf(pid)}?`, `This phone takes over ${nameOf(pid)}’s place and progress. Only do this if it’s really you.`, `Yes, I’m ${nameOf(pid)}`, () => claimRacer(pid)) }, avatar(pid), el('span', { text: `I’m ${nameOf(pid)}` })))),
+        el('button', { class: 'linkish', type: 'button', onclick: () => { S.claim = false; save(); renderInvite(); } }, el('span', { text: 'No, I’m new here' }))));
+    }
     if (S.leaving) {
       slot.append(el('div', { class: 'card banner' },
         el('h3', { text: 'Leaving the race…' }),
@@ -919,7 +984,7 @@
   /* ---------------- Leaving a race ---------------- */
   function eraseLocal() {
     stopSync();
-    try { localStorage.removeItem(STORE); } catch (e) {}
+    try { localStorage.removeItem(STORE); localStorage.removeItem(BACKUP); localStorage.setItem(LEFT, '1'); } catch (e) {}
     const theme = S.prefs.theme;
     S = defaults(); S.prefs.theme = theme; save(); invalidate(); Road.lastMe = null; Road.built = false;
     render();
@@ -1036,6 +1101,10 @@
             el('button', { class: 'btn btn-soft btn-sm', type: 'button', onclick: exportFile }, el('span', { text: 'Download backup' })),
             el('button', { class: 'btn btn-soft btn-sm', type: 'button', onclick: () => fileIn.click() }, el('span', { text: 'Restore backup' })),
             fileIn)),
+        vaultList().filter(v => v.st.room.id !== S.room.id).length ? el('div', { class: 'set-group' },
+          el('h3', { text: 'Earlier races on this phone' }),
+          el('p', { text: 'Kept automatically whenever a race was replaced. Restoring keeps the current one here too.' }),
+          el('div', { class: 'stack' }, vaultList().filter(v => v.st.room.id !== S.room.id).map(v => el('button', { class: 'btn btn-soft btn-sm', type: 'button', onclick: () => confirmSheet('Restore this race?', vaultLabel(v), 'Restore', () => restoreFromVault(v)) }, el('span', { text: vaultLabel(v) }))))) : null,
         el('div', { class: 'set-group' },
           el('h3', { text: 'Leave race' }),
           el('p', { text: 'Removes your name, photo and progress for everyone, and erases the race from this phone.' }),
@@ -1075,15 +1144,19 @@
       const d = sanitizeDoc(o.doc);
       if (!d) throw 0;
       const pid = o.me && (o.me.pid || o.me.slot);
-      if (o.room && o.room.id === S.room.id) {
+      if (hasRace(S) && o.room && o.room.id === S.room.id) {
         mergeDoc(S.doc, d); invalidate(); save(); render({ scroll: 'none' }); Sync.broadcast(); closeSheet(); toast('Backup merged');
       } else if (o.room && isId(o.room.id) && isKey(o.room.key) && isPid(pid)) {
-        confirmSheet('Restore a different race?', 'This backup is from another race. It will replace the race on this device.', 'Replace', () => {
+        const doRestore = () => {
+          if (hasRace(S) && (list().length || others().length)) stash(JSON.stringify(S), 'replaced');
+          try { localStorage.removeItem(LEFT); } catch (e) {}
           stopSync();
           S = { ...defaults(), me: { pid, name: str(o.me.name, LIMITS.name) || 'Me' }, room: { id: o.room.id, key: o.room.key }, doc: d, host: o.host === true,
             prefs: { freeOrder: !!(o.prefs && o.prefs.freeOrder), theme: S.prefs.theme } };
           invalidate(); save(); Road.lastMe = null; render(); startSync(); toast('Backup restored');
-        });
+        };
+        if (!hasRace(S)) doRestore();
+        else confirmSheet('Restore a different race?', 'This backup is from another race. Your current race is kept in Settings → Earlier races, then replaced on this device.', 'Replace', doRestore);
       } else throw 0;
     }).catch(() => toast('Could not read that backup file'));
   }
@@ -1096,13 +1169,28 @@
   function clearHash() { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {} }
   let pendingJoin = null;
   function startRace(name, photo, join) {
+    if (hasRace(S) && (list().length || others().length)) stash(JSON.stringify(S), 'replaced');
+    try { localStorage.removeItem(LEFT); } catch (e) {}
     const prefs = S.prefs;
     S = { ...defaults(), prefs, me: { pid: randId(8), name } };
-    if (join) { S.room = { id: join.id, key: join.key }; S.hint = join.via; S.host = false; }
+    if (join) { S.room = { id: join.id, key: join.key }; S.hint = join.via; S.host = false; S.claim = true; }
     else { S.room = { id: randId(10), key: randId(28) }; S.host = true; }
     setProfile(name, photo);
     invalidate(); save(); requestPersistence(); Road.lastMe = null; render(); startSync();
   }
+
+  function restoreFromVault(entry) {
+    if (hasRace(S) && (list().length || others().length)) stash(JSON.stringify(S), 'replaced');
+    const theme = S.prefs.theme;
+    stopSync();
+    S = entry.st; S.prefs.theme = theme;
+    try { localStorage.removeItem(LEFT); } catch (e) {}
+    invalidate(); save(); Road.lastMe = null; Road.built = false; pendingJoin = null; render(); startSync();
+    toast(`Race restored — ${raceSize(S)} levels`);
+  }
+  const vaultLabel = v => `${v.st.me.name} · ${raceSize(v.st)} level${raceSize(v.st) === 1 ? '' : 's'} · saved ${fmtShort(v.at)}`;
+  const IN_APP = /FBAN|FBAV|Instagram|Line\/|Snapchat|MicroMessenger|WhatsApp|; wv\)/i.test(navigator.userAgent);
+  const inAppNote = () => IN_APP ? el('p', { class: 'note', style: { margin: '0 0 16px' }, text: 'You’re inside another app’s browser. Data saved here can disappear. Open this link in Chrome or Safari (menu ⋮ → “Open in browser”), or install the app.' }) : null;
 
   function showOnboarding() {
     stopSync();
@@ -1112,6 +1200,8 @@
     const root = $('#onboard');
     root.hidden = false;
     const ed = profileEditor('', '');
+    const vault = vaultList();
+    const fileIn = el('input', { type: 'file', accept: 'application/json,.json', hidden: true, onchange: () => importFile(fileIn.files[0]) });
     const go = () => {
       const n = str(ed.nameIn.value, LIMITS.name);
       if (!n) { ed.nameIn.focus(); toast('Enter your name to begin'); return; }
@@ -1127,9 +1217,14 @@
       el('p', { class: 'lede', text: pendingJoin
         ? 'You’re invited to a private race. Add your photo and name — that’s how you’ll appear on the road.'
         : `Set your targets, clear them level by level, and watch who’s ahead. Up to ${MAX_RACERS} racers, no sign-up, no server.` }),
+      inAppNote(),
+      vault.length ? el('div', { class: 'restore-box' },
+        el('div', { class: 'h3', text: 'Your earlier race on this phone' }),
+        el('div', { class: 'stack' }, vault.slice(0, 3).map(v => el('button', { class: 'btn btn-me btn-block', type: 'button', onclick: () => restoreFromVault(v) }, el('span', { text: `Restore: ${vaultLabel(v)}` }))))) : null,
       ed.node,
       el('button', { class: 'btn ' + (pendingJoin ? 'btn-me' : 'btn-ink') + ' btn-block', type: 'button', onclick: go }, el('span', { text: pendingJoin ? 'Join the race' : 'Start a new race' })),
-      el('p', { class: 'fine', text: 'Photo is optional. Everything is saved on this device only.' })));
+      el('button', { class: 'linkish', style: { margin: '14px auto 0', display: 'block' }, type: 'button', onclick: () => fileIn.click() }, el('span', { text: 'Restore from a backup file' })), fileIn,
+      el('p', { class: 'fine', text: 'Lost your race? Open a racer’s invite link and pick your name — your progress comes back.' })));
     setTimeout(() => ed.nameIn.focus(), 50);
   }
 
