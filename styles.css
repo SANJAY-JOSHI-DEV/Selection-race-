@@ -8,6 +8,9 @@
   --b1: #E85A8A; --b2: #A3184D; --b-deep: #761036; --b-soft: #FBE6ED; --b-text: #9A1748;
   --lock1: #F1ECE2; --lock2: #E2DACB; --lock-deep: #C9BEAA; --lock-text: #8F8778;
   --online: #22A06B;
+  --p0-soft: #E2F2EA; --p0-text: #0A6352; --p1-soft: #FBE6ED; --p1-text: #9A1748;
+  --p2-soft: #F7EDD0; --p2-text: #7C5D0E; --p3-soft: #E9EBEE; --p3-text: #3A4048;
+  --p3-1: #7D8590; --p3-2: #3A4048; --p3-d: #22262C;
 
   --sh-sm: 0 1px 1px rgba(27,26,23,.04), 0 2px 6px rgba(27,26,23,.06);
   --sh-md: 0 1px 2px rgba(27,26,23,.05), 0 8px 18px -6px rgba(27,26,23,.12), 0 22px 44px -18px rgba(27,26,23,.18);
@@ -25,6 +28,9 @@
     --muted: #A29D90; --line: #2F2D28; --track: #34312B; --track-deep: #1F1D19;
     --a-soft: rgba(47,181,140,.14); --a-text: #5FD3AE; --b-soft: rgba(232,90,138,.15); --b-text: #F38BAE;
     --lock1: #2E2C27; --lock2: #25231F; --lock-deep: #141310; --lock-text: #8C877B; --online: #3CCB8A;
+    --p0-soft: rgba(47,181,140,.14); --p0-text: #5FD3AE; --p1-soft: rgba(232,90,138,.15); --p1-text: #F38BAE;
+    --p2-soft: rgba(224,181,58,.15); --p2-text: #EBC65E; --p3-soft: rgba(160,168,179,.15); --p3-text: #C3C9D1;
+    --p3-1: #A0A8B3; --p3-2: #5B636D; --p3-d: #2E333A;
     --sh-sm: 0 1px 2px rgba(0,0,0,.4), 0 2px 8px rgba(0,0,0,.3);
     --sh-md: 0 1px 2px rgba(0,0,0,.4), 0 10px 22px -8px rgba(0,0,0,.55), 0 24px 48px -20px rgba(0,0,0,.6);
     --sh-lg: 0 2px 4px rgba(0,0,0,.4), 0 20px 44px -12px rgba(0,0,0,.65), 0 44px 90px -30px rgba(0,0,0,.7);
@@ -37,19 +43,24 @@
   --muted: #A29D90; --line: #2F2D28; --track: #34312B; --track-deep: #1F1D19;
   --a-soft: rgba(47,181,140,.14); --a-text: #5FD3AE; --b-soft: rgba(232,90,138,.15); --b-text: #F38BAE;
   --lock1: #2E2C27; --lock2: #25231F; --lock-deep: #141310; --lock-text: #8C877B; --online: #3CCB8A;
+    --p0-soft: rgba(47,181,140,.14); --p0-text: #5FD3AE; --p1-soft: rgba(232,90,138,.15); --p1-text: #F38BAE;
+    --p2-soft: rgba(224,181,58,.15); --p2-text: #EBC65E; --p3-soft: rgba(160,168,179,.15); --p3-text: #C3C9D1;
+    --p3-1: #A0A8B3; --p3-2: #5B636D; --p3-d: #2E333A;
   --sh-sm: 0 1px 2px rgba(0,0,0,.4), 0 2px 8px rgba(0,0,0,.3);
   --sh-md: 0 1px 2px rgba(0,0,0,.4), 0 10px 22px -8px rgba(0,0,0,.55), 0 24px 48px -20px rgba(0,0,0,.6);
   --sh-lg: 0 2px 4px rgba(0,0,0,.4), 0 20px 44px -12px rgba(0,0,0,.65), 0 44px 90px -30px rgba(0,0,0,.7);
   color-scheme: dark;
 }
 
-/* Player colour roles: "me" and "pa" (partner) are mapped from slot a/b */
-body.slot-a { --me1: var(--a1); --me2: var(--a2); --me-deep: var(--a-deep); --me-soft: var(--a-soft); --me-text: var(--a-text);
-              --pa1: var(--b1); --pa2: var(--b2); --pa-deep: var(--b-deep); --pa-soft: var(--b-soft); --pa-text: var(--b-text); }
-body.slot-b { --me1: var(--b1); --me2: var(--b2); --me-deep: var(--b-deep); --me-soft: var(--b-soft); --me-text: var(--b-text);
-              --pa1: var(--a1); --pa2: var(--a2); --pa-deep: var(--a-deep); --pa-soft: var(--a-soft); --pa-text: var(--a-text); }
-.c-me { --c1: var(--me1); --c2: var(--me2); --cd: var(--me-deep); --cs: var(--me-soft); --ct: var(--me-text); }
-.c-pa { --c1: var(--pa1); --c2: var(--pa2); --cd: var(--pa-deep); --cs: var(--pa-soft); --ct: var(--pa-text); }
+/* Player colours (up to 4 racers). Soft/text tones are theme tokens. */
+.p0 { --c1: #2FB58C; --c2: #0B6E5B; --cd: #07503F; --cs: var(--p0-soft); --ct: var(--p0-text); }
+.p1 { --c1: #E85A8A; --c2: #A3184D; --cd: #761036; --cs: var(--p1-soft); --ct: var(--p1-text); }
+.p2 { --c1: #E0B53A; --c2: #9A7414; --cd: #6E520B; --cs: var(--p2-soft); --ct: var(--p2-text); }
+.p3 { --c1: var(--p3-1); --c2: var(--p3-2); --cd: var(--p3-d); --cs: var(--p3-soft); --ct: var(--p3-text); }
+body.me-0 { --me1: #2FB58C; --me2: #0B6E5B; --me-deep: #07503F; --me-soft: var(--p0-soft); --me-text: var(--p0-text); }
+body.me-1 { --me1: #E85A8A; --me2: #A3184D; --me-deep: #761036; --me-soft: var(--p1-soft); --me-text: var(--p1-text); }
+body.me-2 { --me1: #E0B53A; --me2: #9A7414; --me-deep: #6E520B; --me-soft: var(--p2-soft); --me-text: var(--p2-text); }
+body.me-3 { --me1: var(--p3-1); --me2: var(--p3-2); --me-deep: var(--p3-d); --me-soft: var(--p3-soft); --me-text: var(--p3-text); }
 
 *, *::before, *::after { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; background: var(--bg); }
@@ -176,9 +187,10 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   box-shadow: inset 0 0 0 4px var(--me1), inset 0 -5px 0 rgba(0,0,0,.05), 0 6px 0 var(--me-deep), 0 18px 28px -8px var(--me2); }
 .node.is-current::after { content: ""; position: absolute; inset: -9px; border-radius: 50%; border: 2px solid var(--me1); opacity: 0; animation: ring 2.2s ease-out infinite; }
 @keyframes ring { 0% { transform: scale(.85); opacity: .7; } 100% { transform: scale(1.25); opacity: 0; } }
-.node .pa-badge { position: absolute; top: -4px; right: -4px; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; color: #fff;
-  background: linear-gradient(160deg, var(--pa1), var(--pa2)); border: 2.5px solid var(--bg); box-shadow: 0 2px 0 var(--pa-deep); }
-.node .pa-badge svg { width: 12px; height: 12px; stroke-width: 3.6; }
+.node .badges { position: absolute; top: -6px; right: -8px; display: flex; flex-direction: row-reverse; }
+.node .badge { width: 24px; height: 24px; margin-left: -9px; border-radius: 50%; display: grid; place-items: center; color: #fff;
+  background: linear-gradient(160deg, var(--c1), var(--c2)); border: 2.5px solid var(--bg); box-shadow: 0 2px 0 var(--cd); }
+.node .badge svg { width: 12px; height: 12px; stroke-width: 3.6; }
 .node.finish { width: 84px; height: 84px; margin: -42px 0 0 -42px; color: var(--ink); background: linear-gradient(170deg, var(--surface), var(--surface-2));
   box-shadow: inset 0 0 0 2px var(--line), 0 7px 0 var(--track-deep), 0 20px 30px -10px rgba(0,0,0,.3); cursor: default; }
 .node.finish svg { width: 34px; height: 34px; stroke-width: 2.4; }
@@ -352,3 +364,14 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Multi-racer extras */
+.score-card .rank { font-family: var(--display); font-size: 13px; font-weight: 700; color: var(--muted); margin-left: auto; align-self: flex-start; }
+.add-racer { display: grid; place-items: center; gap: 8px; text-align: center; padding: 16px; border-radius: var(--r-lg); border: 2px dashed var(--track-deep);
+  color: var(--muted); font-weight: 800; font-size: 14px; min-height: 150px; background: transparent; width: 100%; }
+.add-racer .plus { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: var(--surface); color: var(--ink); box-shadow: 0 3px 0 var(--line), var(--sh-sm); }
+.add-racer small { font-weight: 600; font-size: 12px; }
+.banner { margin-top: 18px; display: grid; gap: 10px; border-left: 4px solid var(--b1); }
+.banner h3 { margin: 0; font-size: 16px; font-weight: 800; }
+.banner p { margin: 0; color: var(--muted); font-size: 14px; }
+.racers { display: grid; gap: 8px; }

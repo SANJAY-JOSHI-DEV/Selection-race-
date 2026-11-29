@@ -1,6 +1,6 @@
 # Selection Race
 
-Do logon ke liye ek private target race — Candy Crush jaisi level road par.
+2 se 4 logon ke liye ek private target race — Candy Crush jaisi level road par.
 Targets (chapters, PYQs, mock tests) add karo, clear karte jao, aur road par dikhega kaun aage hai.
 
 - **No backend, no sign-up.** Sab kuch aapke phone/browser ke `localStorage` mein save hota hai.
@@ -11,6 +11,9 @@ Targets (chapters, PYQs, mock tests) add karo, clear karte jao, aur road par dik
 - **Offline + Install:** App bina internet ke khulta aur chalta hai (service worker). Phone par *Install app* / *Add to Home screen* se app ban jaata hai.
 - **Light / Dark / Auto** theme — top bar ka chaand/suraj button ya Settings → Appearance.
 - **Profile photo + naam:** road par map-pin jaisa marker, photo aur naam ke saath. Pin par tap → kis level par hai, kab pahuncha (date + time), recent clears.
+- **4 racers tak:** har racer ka apna rang (emerald, berry, gold, graphite) aur rank (1st, 2nd…). Jo bhi online ho, sab aapas mein live jude rehte hain.
+- **Galti se tick?** Level kholo → *Not done — move me back here*. Sabko aap wapas wahi dikhoge.
+- **Race chhodna:** Settings → *Leave this race* — aapka naam, photo aur progress sabke phone se hat jaata hai.
 - **Lambi road:** 400–500+ targets tak smooth — sirf screen ke aas-paas ke levels draw hote hain.
 
 ## Kaise use karein
@@ -18,7 +21,7 @@ Targets (chapters, PYQs, mock tests) add karo, clear karte jao, aur road par dik
 1. Repo ke **Settings → Pages** mein jao, *Source: Deploy from a branch* chuno, branch aur `/ (root)` select karke Save karo.
    Kuch minute mein link milega: `https://<username>.github.io/<repo>/`
 2. Link kholo, apna naam daalo → **Start a new race**.
-3. **Copy link** se invite link partner ko bhejo. Woh kholke apna naam daale → **Join the race**.
+3. **Copy link** se invite link doston ko bhejo (max 3 aur). Woh kholke apna naam daalein → **Join the race**.
 4. **Add targets** se levels banao (ek-ek ya *Many* mein ek line = ek level). Level par tap → **Mark as cleared**.
 
 ## Privacy & security
