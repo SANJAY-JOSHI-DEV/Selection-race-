@@ -1,6 +1,6 @@
 /* Offline support: the app shell is cached, so the app opens without internet.
  * Your race data is never cached here — it lives in localStorage on the device. */
-const VERSION = 'sr-v3';
+const VERSION = 'sr-v4';
 const SHELL = [
   './', './index.html', './styles.css', './app.js', './theme.js', './vendor/peerjs.min.js',
   './manifest.webmanifest', './icon.svg', './icons/icon-192.png', './icons/icon-512.png',
@@ -25,17 +25,17 @@ self.addEventListener('fetch', e => {
   const sameOrigin = url.origin === self.location.origin;
   if (!sameOrigin && !FONT_HOSTS.includes(url.hostname)) return; // never touch sync traffic
 
-  // Page loads: network first (fresh code), cached copy when offline.
-  if (req.mode === 'navigate') {
-    e.respondWith(fetch(req).then(res => {
-      if (res.ok) { const copy = res.clone(); caches.open(VERSION).then(c => c.put('./index.html', copy)); }
+  // App files: network first (always the newest code), cached copy when offline.
+  if (sameOrigin) {
+    e.respondWith(fetch(req, { cache: 'no-cache' }).then(res => {
+      if (res.ok) { const copy = res.clone(); caches.open(VERSION).then(c => c.put(req.mode === 'navigate' ? './index.html' : req, copy)); }
       return res;
-    }).catch(() => caches.match('./index.html')));
+    }).catch(() => caches.match(req.mode === 'navigate' ? './index.html' : req, { ignoreSearch: true })));
     return;
   }
 
-  // Everything else: cached first, refreshed in the background.
-  e.respondWith(caches.open(VERSION).then(cache => cache.match(req, { ignoreSearch: sameOrigin }).then(hit => {
+  // Fonts: cached first, refreshed in the background.
+  e.respondWith(caches.open(VERSION).then(cache => cache.match(req).then(hit => {
     const net = fetch(req).then(res => {
       if (res && (res.ok || res.type === 'opaque')) cache.put(req, res.clone());
       return res;

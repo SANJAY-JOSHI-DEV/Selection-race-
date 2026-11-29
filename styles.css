@@ -93,6 +93,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .status { height: 34px; padding: 0 12px; border-radius: 999px; display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700;
   background: var(--surface); border: 1px solid var(--line); box-shadow: var(--sh-sm); color: var(--ink-2); white-space: nowrap; }
 .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--lock-deep); flex: none; }
+.status[data-s="synced"] .status-dot { background: var(--online); }
 .status[data-s="live"] .status-dot { background: var(--online); box-shadow: 0 0 0 4px var(--a-soft); animation: breathe 2s ease-in-out infinite; }
 .status[data-s="connecting"] .status-dot, .status[data-s="waiting"] .status-dot { background: #C9A227; }
 .status[data-s="offline"] .status-dot, .status[data-s="dup"] .status-dot { background: var(--b1); }
@@ -375,3 +376,6 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .banner h3 { margin: 0; font-size: 16px; font-weight: 800; }
 .banner p { margin: 0; color: var(--muted); font-size: 14px; }
 .racers { display: grid; gap: 8px; }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; margin: 0 0 14px; font-size: 13px; }
+.kv dt { color: var(--muted); font-weight: 700; }
+.kv dd { margin: 0; font-weight: 700; text-align: right; word-break: break-word; }
